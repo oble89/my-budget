@@ -1,42 +1,44 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 
 const INITIAL_INCOME = 2250;
 
-// frequency: how the raw value is stored, and how to convert to fortnightly
-// "fortnightly" -> value is already per fn
-// "monthly"     -> value * 12 / 26
-// "quarterly"   -> value * 4 / 26
-// "annual"      -> value / 26
 const INITIAL_FIXED = [
-  { id: "mortgage", label: "Mortgage", icon: "🏠", color: "#e05a4e", raw: 2000, freq: "monthly", isMortgage: true },
-  { id: "bodycorp", label: "Body Corp", icon: "🏢", color: "#e07a4e", raw: 850,  freq: "quarterly" },
-  { id: "carpark",  label: "Carpark",   icon: "🚗", color: "#e09a4e", raw: 200,  freq: "monthly" },
-  { id: "health",   label: "Health Insurance", icon: "💊", color: "#e0b44e", raw: 65, freq: "fortnightly" },
-  { id: "phone",    label: "Phone",     icon: "📱", color: "#c8b84e", raw: 99,   freq: "monthly" },
-  { id: "council",  label: "Council Rates", icon: "🏛️", color: "#a8b84e", raw: 830, freq: "annual" },
-  { id: "spotify",  label: "Spotify",   icon: "🎵", color: "#88b84e", raw: 23,   freq: "monthly" },
-  { id: "donation", label: "Donation",  icon: "💚", color: "#4eb88e", raw: 40,   freq: "monthly" },
+  { id: "mortgage", label: "Mortgage",         icon: "🏠", color: "#e05a4e", raw: 2000, freq: "monthly",     isMortgage: true },
+  { id: "bodycorp", label: "Body Corp",         icon: "🏢", color: "#e07a4e", raw: 850,  freq: "quarterly" },
+  { id: "carpark",  label: "Carpark",           icon: "🚗", color: "#e09a4e", raw: 200,  freq: "monthly" },
+  { id: "health",   label: "Health Insurance",  icon: "💊", color: "#e0b44e", raw: 65,   freq: "fortnightly" },
+  { id: "phone",    label: "Phone",             icon: "📱", color: "#c8b84e", raw: 99,   freq: "monthly" },
+  { id: "council",  label: "Council Rates",     icon: "🏛️", color: "#a8b84e", raw: 830,  freq: "annual" },
+  { id: "spotify",  label: "Spotify",           icon: "🎵", color: "#88b84e", raw: 23,   freq: "monthly" },
+  { id: "donation", label: "Donation",          icon: "💚", color: "#4eb88e", raw: 40,   freq: "monthly" },
 ];
 
-const FREQ_LABELS = { fortnightly: "/fn", monthly: "/mo", quarterly: "/qtr", annual: "/yr" };
-const FREQ_MULTIPLIER = { fortnightly: 1, monthly: 12 / 26, quarterly: 4 / 26, annual: 1 / 26 };
-const FREQ_OPTIONS = ["fortnightly", "monthly", "quarterly", "annual"];
+const FREQ_LABELS      = { fortnightly: "/fn", monthly: "/mo", quarterly: "/qtr", annual: "/yr" };
+const FREQ_MULTIPLIER  = { fortnightly: 1, monthly: 12 / 26, quarterly: 4 / 26, annual: 1 / 26 };
+const FREQ_OPTIONS     = ["fortnightly", "monthly", "quarterly", "annual"];
+const DEFAULT_SPLITS   = { groceries: 55, savings: 25, investing: 20 };
+const DEFAULT_SPENT    = { groceries: 0, savings: 0, investing: 0 };
 
 const toFn = (raw, freq) => raw * FREQ_MULTIPLIER[freq];
 
-const DEFAULT_SPLITS = { groceries: 55, savings: 25, investing: 20 };
+// ── localStorage helpers ──────────────────────────────────────────────────────
+const LS = {
+  get: (key, fallback) => {
+    try { const v = localStorage.getItem(key); return v !== null ? JSON.parse(v) : fallback; }
+    catch { return fallback; }
+  },
+  set: (key, value) => {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+  },
+};
 
+// ── Donut chart ───────────────────────────────────────────────────────────────
 function donut(cx, cy, r, start, end, color, stroke) {
   const toRad = (d) => ((d - 90) * Math.PI) / 180;
-  const x1 = cx + r * Math.cos(toRad(start));
-  const y1 = cy + r * Math.sin(toRad(start));
-  const x2 = cx + r * Math.cos(toRad(end));
-  const y2 = cy + r * Math.sin(toRad(end));
-  const large = end - start > 180 ? 1 : 0;
-  return (
-    <path d={`M ${x1} ${y1} A ${r} ${r} 0 ${large} 1 ${x2} ${y2}`}
-      fill="none" stroke={color} strokeWidth={stroke} strokeLinecap="round" />
-  );
+  const x1 = cx + r * Math.cos(toRad(start)), y1 = cy + r * Math.sin(toRad(start));
+  const x2 = cx + r * Math.cos(toRad(end)),   y2 = cy + r * Math.sin(toRad(end));
+  return <path d={`M ${x1} ${y1} A ${r} ${r} 0 ${end - start > 180 ? 1 : 0} 1 ${x2} ${y2}`}
+    fill="none" stroke={color} strokeWidth={stroke} strokeLinecap="round" />;
 }
 
 function DonutChart({ segments, size = 160, stroke = 24 }) {
@@ -55,80 +57,75 @@ function DonutChart({ segments, size = 160, stroke = 24 }) {
   );
 }
 
-// Inline editable field: shows value, click to edit
-function EditableField({ value, onChange, prefix = "$", suffix = "", style = {} }) {
+// ── Inline editable number ────────────────────────────────────────────────────
+function EditableField({ value, onChange, prefix = "$", style = {} }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
-
   const start = () => { setDraft(String(value)); setEditing(true); };
-  const commit = () => {
-    const n = parseFloat(draft);
-    if (!isNaN(n) && n >= 0) onChange(n);
-    setEditing(false);
-  };
-
-  if (editing) {
-    return (
-      <input
-        autoFocus
-        type="number"
-        value={draft}
-        onChange={e => setDraft(e.target.value)}
-        onBlur={commit}
-        onKeyDown={e => { if (e.key === "Enter") commit(); if (e.key === "Escape") setEditing(false); }}
-        style={{
-          background: "#080812", border: "1px solid #4e9ee0", borderRadius: 6,
-          color: "#fff", fontFamily: "inherit", fontSize: "inherit",
-          padding: "2px 6px", width: 90, outline: "none", ...style
-        }}
-      />
-    );
-  }
+  const commit = () => { const n = parseFloat(draft); if (!isNaN(n) && n >= 0) onChange(n); setEditing(false); };
+  if (editing) return (
+    <input autoFocus type="number" value={draft}
+      onChange={e => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={e => { if (e.key === "Enter") commit(); if (e.key === "Escape") setEditing(false); }}
+      style={{ background: "#080812", border: "1px solid #4e9ee0", borderRadius: 6, color: "#fff", fontFamily: "inherit", fontSize: "inherit", padding: "2px 6px", width: 90, outline: "none", ...style }}
+    />
+  );
   return (
-    <span onClick={start} title="Click to edit" style={{ cursor: "pointer", borderBottom: "1px dashed #333", paddingBottom: 1, ...style }}>
-      {prefix}{typeof value === "number" ? value.toLocaleString() : value}{suffix}
+    <span onClick={start} title="Click to edit"
+      style={{ cursor: "pointer", borderBottom: "1px dashed #333", paddingBottom: 1, ...style }}>
+      {prefix}{typeof value === "number" ? value.toLocaleString() : value}
     </span>
   );
 }
 
+// ── Main app ──────────────────────────────────────────────────────────────────
 export default function BudgetTracker() {
-  const [income, setIncome] = useState(INITIAL_INCOME);
-  const [fixedItems, setFixedItems] = useState(INITIAL_FIXED);
-  const [splits, setSplits] = useState(DEFAULT_SPLITS);
-  const [spent, setSpent] = useState({ groceries: 0, savings: 0, investing: 0 });
-  const [activeTab, setActiveTab] = useState("overview");
-  const [entryVal, setEntryVal] = useState("");
-  const [entryType, setEntryType] = useState("groceries");
-  const [entries, setEntries] = useState([]);
-  const [partnerBack, setPartnerBack] = useState(false);
+  // All persisted state initialised from localStorage, falling back to defaults
+  const [income,      setIncomeRaw]      = useState(() => LS.get("mb_income",      INITIAL_INCOME));
+  const [fixedItems,  setFixedItemsRaw]  = useState(() => LS.get("mb_fixed",       INITIAL_FIXED));
+  const [splits,      setSplitsRaw]      = useState(() => LS.get("mb_splits",      DEFAULT_SPLITS));
+  const [spent,       setSpentRaw]       = useState(() => LS.get("mb_spent",       DEFAULT_SPENT));
+  const [entries,     setEntriesRaw]     = useState(() => LS.get("mb_entries",     []));
+  const [partnerBack, setPartnerBackRaw] = useState(() => LS.get("mb_partner",     false));
+
+  // Non-persisted UI state
+  const [activeTab,  setActiveTab]  = useState("overview");
+  const [entryVal,   setEntryVal]   = useState("");
+  const [entryType,  setEntryType]  = useState("groceries");
+
+  // Wrapped setters that also persist to localStorage
+  const setIncome      = v => { setIncomeRaw(v);      LS.set("mb_income",  v); };
+  const setFixedItems  = v => { setFixedItemsRaw(v);  LS.set("mb_fixed",   v); };
+  const setSplits      = v => { setSplitsRaw(v);      LS.set("mb_splits",  v); };
+  const setSpent       = fn => setSpentRaw(prev => { const next = fn(prev); LS.set("mb_spent",   next); return next; });
+  const setEntries     = fn => setEntriesRaw(prev => { const next = typeof fn === "function" ? fn(prev) : fn; LS.set("mb_entries", next); return next; });
+  const setPartnerBack = v => { setPartnerBackRaw(v); LS.set("mb_partner", v); };
 
   const updateItem = (id, patch) =>
-    setFixedItems(items => items.map(it => it.id === id ? { ...it, ...patch } : it));
+    setFixedItems(fixedItems.map(it => it.id === id ? { ...it, ...patch } : it));
 
-  // Mortgage item
-  const mortgageItem = fixedItems.find(e => e.isMortgage);
-  const mortgageMonthly = mortgageItem.freq === "monthly" ? mortgageItem.raw : toFn(mortgageItem.raw, mortgageItem.freq) * 26 / 12;
+  // ── Derived values ──────────────────────────────────────────────────────────
+  const mortgageItem            = fixedItems.find(e => e.isMortgage);
+  const mortgageMonthly         = mortgageItem.freq === "monthly" ? mortgageItem.raw : toFn(mortgageItem.raw, mortgageItem.freq) * 26 / 12;
   const effectiveMortgageMonthly = partnerBack ? mortgageMonthly / 2 : mortgageMonthly;
-  const mortgageFn = (effectiveMortgageMonthly * 12) / 26;
-  const soloMortgageFn = (mortgageMonthly * 12) / 26;
-  const freedUpByPartner = soloMortgageFn - mortgageFn;
+  const mortgageFn              = (effectiveMortgageMonthly * 12) / 26;
+  const soloMortgageFn          = (mortgageMonthly * 12) / 26;
+  const freedUpByPartner        = soloMortgageFn - mortgageFn;
 
-  const totalFixed = fixedItems.reduce((s, e) => {
-    if (e.isMortgage) return s + mortgageFn;
-    return s + toFn(e.raw, e.freq);
-  }, 0);
-  const remaining = income - totalFixed;
+  const totalFixed = fixedItems.reduce((s, e) => s + (e.isMortgage ? mortgageFn : toFn(e.raw, e.freq)), 0);
+  const remaining  = income - totalFixed;
 
   const budgets = {
     groceries: remaining * (splits.groceries / 100),
-    savings:   remaining * (splits.savings / 100),
-    investing: remaining * (splits.investing / 100),
+    savings:   remaining * (splits.savings   / 100),
+    investing: remaining * (splits.investing  / 100),
   };
 
   const pctIncome = {
-    fixed:     (totalFixed / income) * 100,
+    fixed:     (totalFixed        / income) * 100,
     groceries: (budgets.groceries / income) * 100,
-    savings:   (budgets.savings / income) * 100,
+    savings:   (budgets.savings   / income) * 100,
     investing: (budgets.investing / income) * 100,
   };
 
@@ -141,17 +138,33 @@ export default function BudgetTracker() {
   };
 
   const handleSplit = (key, val) => {
-    const num = Math.max(0, Math.min(90, parseInt(val) || 0));
+    const num    = Math.max(0, Math.min(90, parseInt(val) || 0));
     const others = Object.keys(splits).filter(k => k !== key);
-    const rem = 100 - num;
-    const each = Math.floor(rem / 2);
+    const rem    = 100 - num;
+    const each   = Math.floor(rem / 2);
     setSplits({ ...splits, [key]: num, [others[0]]: each, [others[1]]: rem - each });
   };
 
+  const resetFortnight = () => {
+    setSpent(() => DEFAULT_SPENT);
+    setEntries(() => []);
+  };
+
+  const resetAll = () => {
+    if (!window.confirm("Reset everything to defaults?")) return;
+    ["mb_income","mb_fixed","mb_splits","mb_spent","mb_entries","mb_partner"].forEach(k => localStorage.removeItem(k));
+    setIncomeRaw(INITIAL_INCOME);
+    setFixedItemsRaw(INITIAL_FIXED);
+    setSplitsRaw(DEFAULT_SPLITS);
+    setSpentRaw(DEFAULT_SPENT);
+    setEntriesRaw([]);
+    setPartnerBackRaw(false);
+  };
+
   const donutSegments = [
-    { value: Math.max(pctIncome.fixed, 0), color: "#e05a4e" },
+    { value: Math.max(pctIncome.fixed,     0), color: "#e05a4e" },
     { value: Math.max(pctIncome.groceries, 0), color: "#4e9ee0" },
-    { value: Math.max(pctIncome.savings, 0), color: "#4ee09a" },
+    { value: Math.max(pctIncome.savings,   0), color: "#4ee09a" },
     { value: Math.max(pctIncome.investing, 0), color: "#a04ee0" },
   ];
 
@@ -163,38 +176,44 @@ export default function BudgetTracker() {
 
   const inputStyle = {
     background: "#080812", border: "1px solid #1e1e38", borderRadius: 7,
-    color: "#fff", fontFamily: "inherit", fontSize: 13, padding: "8px 10px", outline: "none", width: "100%"
+    color: "#fff", fontFamily: "inherit", fontSize: 13, padding: "8px 10px", outline: "none", width: "100%",
   };
 
+  // ── Render ──────────────────────────────────────────────────────────────────
   return (
     <div style={{ minHeight: "100vh", background: "linear-gradient(135deg, #0d0d1a 0%, #111128 60%, #0d1a1a 100%)", fontFamily: "'DM Mono','Fira Mono',monospace", color: "#e8e8f0" }}>
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&family=Syne:wght@700;800&display=swap');
         * { box-sizing: border-box; margin: 0; padding: 0; }
         ::-webkit-scrollbar { width: 4px; } ::-webkit-scrollbar-track { background: #0d0d1a; } ::-webkit-scrollbar-thumb { background: #333360; border-radius: 2px; }
-        .tab-btn { background: none; border: none; cursor: pointer; padding: 10px 16px; font-family: 'DM Mono',monospace; font-size: 12px; letter-spacing: 0.08em; border-bottom: 2px solid transparent; transition: all 0.2s; }
+        .tab-btn { background: none; border: none; cursor: pointer; padding: 10px 14px; font-family: 'DM Mono',monospace; font-size: 11px; letter-spacing: 0.08em; border-bottom: 2px solid transparent; transition: all 0.2s; }
         .tab-btn.active { color: #fff; border-bottom-color: #4e9ee0; }
         .tab-btn:not(.active) { color: #555; }
         .glass { background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.07); border-radius: 14px; }
         .warn { color: #e05a4e; } .good { color: #4ee09a; }
         input[type=range] { -webkit-appearance: none; width: 100%; height: 3px; border-radius: 2px; outline: none; cursor: pointer; border: none; }
-        input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; cursor: pointer; }
+        input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; cursor: pointer; background: #4e9ee0; }
         @keyframes fadeUp { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:translateY(0); } }
         .fade-up { animation: fadeUp 0.35s ease forwards; }
         .toggle-track { width: 44px; height: 24px; border-radius: 12px; cursor: pointer; position: relative; transition: background 0.3s; flex-shrink: 0; }
         .toggle-thumb { width: 18px; height: 18px; border-radius: 50%; background: #fff; position: absolute; top: 3px; transition: left 0.3s; }
         select { background: #080812; border: 1px solid #1e1e38; border-radius: 6px; color: #aaa; font-family: inherit; font-size: 11px; padding: 3px 6px; outline: none; cursor: pointer; }
         .edit-hint { font-size: 10px; color: #333; margin-top: 3px; }
+        .reset-btn { background: none; border: 1px solid #1e1e38; border-radius: 8px; padding: 7px 14px; color: #444; font-family: inherit; font-size: 11px; cursor: pointer; transition: all 0.2s; }
+        .reset-btn:hover { border-color: #e05a4e; color: #e05a4e; }
       `}</style>
 
-      {/* Header */}
+      {/* ── Header ── */}
       <div style={{ padding: "28px 22px 0", maxWidth: 520, margin: "0 auto" }}>
-        <div style={{ marginBottom: 2 }}>
-          <span style={{ fontFamily: "'Syne',sans-serif", fontSize: 22, fontWeight: 800, color: "#fff" }}>BUDGET</span>
-          <span style={{ fontFamily: "'Syne',sans-serif", fontSize: 22, fontWeight: 800, color: "#4e9ee0" }}>.TRACKER</span>
-          <span style={{ fontSize: 10, color: "#333", marginLeft: 8, verticalAlign: "middle" }}>v3</span>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 2 }}>
+          <div>
+            <span style={{ fontFamily: "'Syne',sans-serif", fontSize: 22, fontWeight: 800, color: "#fff" }}>BUDGET</span>
+            <span style={{ fontFamily: "'Syne',sans-serif", fontSize: 22, fontWeight: 800, color: "#4e9ee0" }}>.TRACKER</span>
+            <span style={{ fontSize: 10, color: "#333", marginLeft: 8, verticalAlign: "middle" }}>v4</span>
+          </div>
+          <button className="reset-btn" onClick={resetAll} style={{ marginTop: 4 }}>Reset all</button>
         </div>
-        <div style={{ fontSize: 11, color: "#444", letterSpacing: "0.12em", textTransform: "uppercase", marginBottom: 20 }}>Fortnightly · After Tax</div>
+        <div style={{ fontSize: 11, color: "#444", letterSpacing: "0.12em", textTransform: "uppercase", marginBottom: 20 }}>Fortnightly · After Tax · 💾 Auto-saved</div>
 
         {/* Editable income */}
         <div style={{ marginBottom: 18 }}>
@@ -216,12 +235,11 @@ export default function BudgetTracker() {
               {partnerBack ? `Mortgage halved → $${effectiveMortgageMonthly.toFixed(0)}/mo · Frees up $${freedUpByPartner.toFixed(0)}/fn` : "Solo mode — gap year (next 6–8 months)"}
             </div>
           </div>
-          <div className="toggle-track" style={{ background: partnerBack ? "#4ee09a" : "#2a2a4a" }} onClick={() => setPartnerBack(p => !p)}>
+          <div className="toggle-track" style={{ background: partnerBack ? "#4ee09a" : "#2a2a4a" }} onClick={() => setPartnerBack(!partnerBack)}>
             <div className="toggle-thumb" style={{ left: partnerBack ? 23 : 3 }} />
           </div>
         </div>
 
-        {/* Warning */}
         {pctIncome.fixed > 55 && (
           <div className="glass fade-up" style={{ padding: "10px 14px", marginBottom: 10, borderColor: "rgba(224,90,78,0.3)", display: "flex", gap: 8, alignItems: "center" }}>
             <span>⚠️</span>
@@ -231,12 +249,12 @@ export default function BudgetTracker() {
         {remaining < 0 && (
           <div className="glass fade-up" style={{ padding: "10px 14px", marginBottom: 10, borderColor: "rgba(224,90,78,0.5)", display: "flex", gap: 8, alignItems: "center" }}>
             <span>🚨</span>
-            <span style={{ fontSize: 11, color: "#e05a4e" }}>Fixed costs exceed income by <strong>${Math.abs(remaining).toFixed(0)}/fn</strong>. Reduce expenses or increase income.</span>
+            <span style={{ fontSize: 11, color: "#e05a4e" }}>Fixed costs exceed income by <strong>${Math.abs(remaining).toFixed(0)}/fn</strong>.</span>
           </div>
         )}
       </div>
 
-      {/* Tabs */}
+      {/* ── Tabs ── */}
       <div style={{ maxWidth: 520, margin: "0 auto", borderBottom: "1px solid #1a1a2e", display: "flex", paddingLeft: 8 }}>
         {["overview", "expenses", "adjust", "track"].map(t => (
           <button key={t} className={`tab-btn ${activeTab === t ? "active" : ""}`} onClick={() => setActiveTab(t)}>
@@ -247,17 +265,17 @@ export default function BudgetTracker() {
 
       <div style={{ maxWidth: 520, margin: "0 auto", padding: "20px 22px 48px" }}>
 
-        {/* ── OVERVIEW TAB ── */}
+        {/* ── OVERVIEW ── */}
         {activeTab === "overview" && (
           <div className="fade-up">
             <div style={{ display: "flex", alignItems: "center", gap: 20, marginBottom: 24 }}>
               <DonutChart segments={donutSegments} />
               <div style={{ flex: 1 }}>
                 {[
-                  { label: "Fixed",      value: totalFixed,        pct: pctIncome.fixed,     color: "#e05a4e" },
-                  { label: "Food & Life",value: budgets.groceries, pct: pctIncome.groceries, color: "#4e9ee0" },
-                  { label: "Savings",    value: budgets.savings,   pct: pctIncome.savings,   color: "#4ee09a" },
-                  { label: "Investing",  value: budgets.investing, pct: pctIncome.investing, color: "#a04ee0" },
+                  { label: "Fixed",       value: totalFixed,        pct: pctIncome.fixed,     color: "#e05a4e" },
+                  { label: "Food & Life", value: budgets.groceries, pct: pctIncome.groceries, color: "#4e9ee0" },
+                  { label: "Savings",     value: budgets.savings,   pct: pctIncome.savings,   color: "#4ee09a" },
+                  { label: "Investing",   value: budgets.investing, pct: pctIncome.investing, color: "#a04ee0" },
                 ].map(s => (
                   <div key={s.label} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 9 }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 7 }}>
@@ -273,13 +291,12 @@ export default function BudgetTracker() {
               </div>
             </div>
 
-            {/* Fixed summary */}
             <div style={{ fontSize: 11, color: "#444", letterSpacing: "0.1em", textTransform: "uppercase", marginBottom: 10 }}>
               Fixed — ${totalFixed.toFixed(2)}/fn
             </div>
             {fixedItems.map(e => {
-              const amt = e.isMortgage ? mortgageFn : toFn(e.raw, e.freq);
-              const pct = (amt / income) * 100;
+              const amt  = e.isMortgage ? mortgageFn : toFn(e.raw, e.freq);
+              const pct  = (amt / income) * 100;
               const note = e.isMortgage ? (partnerBack ? `Shared — $${effectiveMortgageMonthly.toFixed(0)}/mo each` : `Solo — $${mortgageMonthly.toFixed(0)}/mo`) : null;
               return (
                 <div key={e.id} className="glass" style={{ padding: "10px 13px", marginBottom: 7, display: "flex", alignItems: "center", gap: 10 }}>
@@ -290,21 +307,20 @@ export default function BudgetTracker() {
                   </div>
                   <div style={{ textAlign: "right" }}>
                     <div style={{ fontSize: 13, color: "#fff" }}>${amt.toFixed(2)}<span style={{ fontSize: 10, color: "#444" }}>/fn</span></div>
-                    <div style={{ fontSize: 10, color: "#444" }}>{pct.toFixed(1)}% of income</div>
+                    <div style={{ fontSize: 10, color: "#444" }}>{pct.toFixed(1)}%</div>
                   </div>
                 </div>
               );
             })}
 
-            {/* Flexible buckets */}
             <div style={{ fontSize: 11, color: "#444", letterSpacing: "0.1em", textTransform: "uppercase", margin: "18px 0 10px" }}>
               Remaining — ${Math.max(remaining, 0).toFixed(2)}/fn
             </div>
             {Object.entries(categoryMeta).map(([key, meta]) => {
-              const budget = Math.max(budgets[key], 0);
+              const budget   = Math.max(budgets[key], 0);
               const spentAmt = spent[key];
-              const pct = budget > 0 ? Math.min((spentAmt / budget) * 100, 100) : 0;
-              const over = spentAmt > budget;
+              const pct      = budget > 0 ? Math.min((spentAmt / budget) * 100, 100) : 0;
+              const over     = spentAmt > budget;
               return (
                 <div key={key} className="glass" style={{ padding: "13px 14px", marginBottom: 9 }}>
                   <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 7 }}>
@@ -323,7 +339,6 @@ export default function BudgetTracker() {
               );
             })}
 
-            {/* Tips */}
             <div className="glass" style={{ padding: "13px 14px", marginTop: 6, borderColor: partnerBack ? "rgba(78,224,154,0.25)" : "rgba(78,224,154,0.12)" }}>
               <div style={{ fontSize: 10, color: "#4ee09a", letterSpacing: "0.08em", marginBottom: 8 }}>
                 {partnerBack ? "🎉 PARTNER BACK — WHAT CHANGES" : "💡 SURVIVING THE SOLO STRETCH"}
@@ -343,11 +358,11 @@ export default function BudgetTracker() {
           </div>
         )}
 
-        {/* ── EXPENSES TAB ── */}
+        {/* ── EXPENSES ── */}
         {activeTab === "expenses" && (
           <div className="fade-up">
             <div style={{ fontSize: 11, color: "#555", marginBottom: 18, lineHeight: 1.7 }}>
-              Edit any expense below. Change the amount or frequency — the budget updates instantly.
+              Edit any expense. Changes are saved automatically.
             </div>
 
             {fixedItems.map(e => {
@@ -364,15 +379,13 @@ export default function BudgetTracker() {
                       <div style={{ fontSize: 10, color: "#444", marginBottom: 4 }}>Amount</div>
                       <div style={{ position: "relative" }}>
                         <span style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", color: "#555", fontSize: 12 }}>$</span>
-                        <input
-                          type="number"
-                          value={e.raw}
+                        <input type="number" value={e.raw}
                           onChange={ev => updateItem(e.id, { raw: parseFloat(ev.target.value) || 0 })}
                           style={{ ...inputStyle, paddingLeft: 22 }}
                         />
                       </div>
                     </div>
-                    {!e.isMortgage && (
+                    {!e.isMortgage ? (
                       <div style={{ minWidth: 100 }}>
                         <div style={{ fontSize: 10, color: "#444", marginBottom: 4 }}>Frequency</div>
                         <select value={e.freq} onChange={ev => updateItem(e.id, { freq: ev.target.value })}
@@ -380,8 +393,7 @@ export default function BudgetTracker() {
                           {FREQ_OPTIONS.map(f => <option key={f} value={f}>{FREQ_LABELS[f]}</option>)}
                         </select>
                       </div>
-                    )}
-                    {e.isMortgage && (
+                    ) : (
                       <div style={{ minWidth: 100 }}>
                         <div style={{ fontSize: 10, color: "#444", marginBottom: 4 }}>Frequency</div>
                         <div style={{ fontSize: 12, color: "#555", padding: "8px 6px", border: "1px solid #1e1e38", borderRadius: 7 }}>/mo (fixed)</div>
@@ -392,8 +404,7 @@ export default function BudgetTracker() {
                     <div style={{ fontSize: 10, color: "#555", marginTop: 8 }}>
                       {partnerBack
                         ? <>Partner share: <span style={{ color: "#4ee09a" }}>${effectiveMortgageMonthly.toFixed(0)}/mo</span> → <span style={{ color: "#fff" }}>${mortgageFn.toFixed(2)}/fn</span></>
-                        : <>Solo: <span style={{ color: "#fff" }}>${mortgageFn.toFixed(2)}/fn</span> · Toggle partner mode to halve this</>
-                      }
+                        : <>Solo: <span style={{ color: "#fff" }}>${mortgageFn.toFixed(2)}/fn</span> · Toggle partner mode to halve this</>}
                     </div>
                   )}
                 </div>
@@ -402,27 +413,24 @@ export default function BudgetTracker() {
 
             <div className="glass" style={{ padding: "12px 14px", borderColor: "rgba(78,158,224,0.15)", marginTop: 4 }}>
               <div style={{ fontSize: 10, color: "#4e9ee0", letterSpacing: "0.08em", marginBottom: 6 }}>TOTAL FIXED</div>
-              <div style={{ display: "flex", justifyContent: "space-between" }}>
-                <span style={{ fontSize: 12, color: "#777" }}>Per fortnight</span>
-                <span style={{ fontSize: 14, color: pctIncome.fixed > 55 ? "#e05a4e" : "#fff" }}>${totalFixed.toFixed(2)}</span>
-              </div>
-              <div style={{ display: "flex", justifyContent: "space-between", marginTop: 6 }}>
-                <span style={{ fontSize: 12, color: "#777" }}>Per year</span>
-                <span style={{ fontSize: 12, color: "#aaa" }}>${(totalFixed * 26).toFixed(0)}</span>
-              </div>
-              <div style={{ display: "flex", justifyContent: "space-between", marginTop: 6 }}>
-                <span style={{ fontSize: 12, color: "#777" }}>% of income</span>
-                <span style={{ fontSize: 12, color: pctIncome.fixed > 55 ? "#e05a4e" : "#4ee09a" }}>{pctIncome.fixed.toFixed(1)}%</span>
-              </div>
+              {[["Per fortnight", `$${totalFixed.toFixed(2)}`, pctIncome.fixed > 55 ? "#e05a4e" : "#fff"],
+                ["Per year",      `$${(totalFixed * 26).toFixed(0)}`, "#aaa"],
+                ["% of income",   `${pctIncome.fixed.toFixed(1)}%`,  pctIncome.fixed > 55 ? "#e05a4e" : "#4ee09a"]
+              ].map(([label, val, col]) => (
+                <div key={label} style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
+                  <span style={{ fontSize: 12, color: "#777" }}>{label}</span>
+                  <span style={{ fontSize: 12, color: col }}>{val}</span>
+                </div>
+              ))}
             </div>
           </div>
         )}
 
-        {/* ── ADJUST TAB ── */}
+        {/* ── ADJUST ── */}
         {activeTab === "adjust" && (
           <div className="fade-up">
             <div style={{ fontSize: 11, color: "#555", marginBottom: 18, lineHeight: 1.7 }}>
-              Split your remaining <span style={{ color: "#fff" }}>${Math.max(remaining, 0).toFixed(0)}/fn</span> across categories.
+              Split your remaining <span style={{ color: "#fff" }}>${Math.max(remaining, 0).toFixed(0)}/fn</span> across categories. Saved automatically.
               {partnerBack && <span style={{ color: "#4ee09a" }}> Partner mode active.</span>}
             </div>
 
@@ -436,7 +444,6 @@ export default function BudgetTracker() {
                   onChange={e => handleSplit(key, e.target.value)}
                   style={{ background: `linear-gradient(to right, ${meta.color} ${splits[key]}%, #1e1e38 0%)` }}
                 />
-                <style>{`input[type=range]::-webkit-slider-thumb { background: #4e9ee0; }`}</style>
               </div>
             ))}
 
@@ -456,10 +463,10 @@ export default function BudgetTracker() {
           </div>
         )}
 
-        {/* ── TRACK TAB ── */}
+        {/* ── TRACK ── */}
         {activeTab === "track" && (
           <div className="fade-up">
-            <div style={{ fontSize: 11, color: "#555", marginBottom: 16 }}>Log spending against your fortnightly budget.</div>
+            <div style={{ fontSize: 11, color: "#555", marginBottom: 16 }}>Log spending against your fortnightly budget. Entries are saved automatically.</div>
 
             <div className="glass" style={{ padding: "14px", marginBottom: 18 }}>
               <div style={{ display: "flex", gap: 7, marginBottom: 12, flexWrap: "wrap" }}>
@@ -468,7 +475,7 @@ export default function BudgetTracker() {
                     background: entryType === key ? `rgba(${key === "groceries" ? "78,158,224" : key === "savings" ? "78,224,154" : "160,78,224"},0.12)` : "none",
                     border: `1px solid ${entryType === key ? meta.color : "#2a2a4a"}`,
                     borderRadius: 20, cursor: "pointer", padding: "5px 12px", fontFamily: "inherit",
-                    fontSize: 11, color: entryType === key ? meta.color : "#555", transition: "all 0.2s"
+                    fontSize: 11, color: entryType === key ? meta.color : "#555", transition: "all 0.2s",
                   }}>{meta.icon} {meta.label}</button>
                 ))}
               </div>
@@ -486,10 +493,10 @@ export default function BudgetTracker() {
             </div>
 
             {Object.entries(categoryMeta).map(([key, meta]) => {
-              const budget = Math.max(budgets[key], 0);
+              const budget   = Math.max(budgets[key], 0);
               const spentAmt = spent[key];
-              const pct = budget > 0 ? Math.min((spentAmt / budget) * 100, 100) : 0;
-              const over = spentAmt > budget;
+              const pct      = budget > 0 ? Math.min((spentAmt / budget) * 100, 100) : 0;
+              const over     = spentAmt > budget;
               return (
                 <div key={key} className="glass" style={{ padding: "13px 14px", marginBottom: 9 }}>
                   <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 6 }}>
@@ -518,8 +525,7 @@ export default function BudgetTracker() {
                     <span style={{ color: "#888" }}>${e.amount.toFixed(2)}</span>
                   </div>
                 ))}
-                <button onClick={() => { setSpent({ groceries: 0, savings: 0, investing: 0 }); setEntries([]); }}
-                  style={{ marginTop: 14, background: "none", border: "1px solid #1e1e38", borderRadius: 8, padding: "7px 14px", color: "#444", fontFamily: "inherit", fontSize: 11, cursor: "pointer" }}>
+                <button className="reset-btn" onClick={resetFortnight} style={{ marginTop: 14 }}>
                   Reset Fortnight
                 </button>
               </div>
